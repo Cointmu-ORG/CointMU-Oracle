@@ -92,6 +92,8 @@ export interface PoolDeposit {
 
 /** The oldest withdrawal request that is not finalized. */
 export interface NextTicket {
+  /** `lastFinalizedRequestId() + 1`. */
+  readonly id: bigint;
   readonly shares: bigint;
   readonly maxAssetsWei: bigint;
 }

@@ -127,7 +127,7 @@ it('reads the pool, also the values without a getter and the second page of keys
     unrecognisedAssetsWei: 0n,
     clBalanceGwei: 0n,
     nextRequestId: 2n,
-    nextTicket: { shares: SHARES_PER_CMU * CMU, maxAssetsWei: CMU },
+    nextTicket: { id: 1n, shares: SHARES_PER_CMU * CMU, maxAssetsWei: CMU },
     isLossUnresolved: false,
     exitRequestTimeoutSeconds: 44_160n,
     deposits: DEPOSIT_SLOTS.map((slot, id) => ({

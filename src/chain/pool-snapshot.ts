@@ -121,7 +121,7 @@ async function readNextTicket(
 ): Promise<NextTicket | null> {
   if (id >= nextRequestId) return null;
   const request = await execution.call(target, 'getWithdrawalRequest', [id], requestSchema);
-  return { shares: request.shares, maxAssetsWei: request.maxAssets };
+  return { id, shares: request.shares, maxAssetsWei: request.maxAssets };
 }
 
 /** The pool's deposits since the oldest one with a key of the pool that is still pending. */
