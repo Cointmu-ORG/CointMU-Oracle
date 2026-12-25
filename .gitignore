@@ -1,0 +1,20 @@
+node_modules/
+coverage/
+
+# Foundry output of the ABI probe
+out/
+cache/
+
+# Secrets never belong here, not even encrypted ones
+.env
+.env.*
+*.key
+*.password
+keystore*/
+UTC--*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

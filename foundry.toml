@@ -1,0 +1,11 @@
+# Only builds tools/layout, which gives `npm run abi:sync` the ABIs and storage positions of the
+# pinned contracts. Compiler settings match contracts/foundry.toml.
+[profile.default]
+src = "tools/layout"
+out = "out"
+cache_path = "cache"
+libs = ["contracts/lib"]
+remappings = ["@openzeppelin/contracts/=contracts/lib/openzeppelin-contracts/contracts/"]
+solc_version = "0.8.39"
+evm_version = "osaka"
+extra_output = ["storageLayout"]
