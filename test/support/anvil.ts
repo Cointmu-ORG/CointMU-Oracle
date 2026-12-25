@@ -80,10 +80,11 @@ export async function startAnvil(timestamp: number): Promise<Anvil> {
 export async function deployContracts(
   anvil: Anvil,
   genesisTime: number,
+  poolCount = 1,
 ): Promise<{ committee: Hex; pool: Hex; implementation: Hex }> {
   const args = [
-    ...['script', 'test/chain/TestChain.s.sol', '--sig', 'run(uint64)'],
-    ...[String(genesisTime), '--rpc-url', anvil.url, '--broadcast'],
+    ...['script', 'test/chain/TestChain.s.sol', '--sig', 'run(uint64,uint256)'],
+    ...[String(genesisTime), String(poolCount), '--rpc-url', anvil.url, '--broadcast'],
     ...['--unlocked', '--sender', SENDER, '--slow', '--json'],
   ];
   const { stdout } = await execFileAsync('forge', args, { maxBuffer: MAX_OUTPUT_BYTES });

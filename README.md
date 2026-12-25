@@ -6,8 +6,8 @@ runs one instance. It reads finalized chain data, computes a report for every po
 A report reaches a pool when enough members voted for exactly the same one.
 
 > [!WARNING]
-> **In development. Unaudited. It cannot report yet.** It can read a beacon node
-> and an execution node and check them, nothing more.
+> **In development. Unaudited. It cannot report yet.** It can check a
+> beacon node and an execution node and compute a report from them, nothing more.
 
 ## Who you trust
 
@@ -40,6 +40,17 @@ command sends no transaction and needs no key. It exits with 1 unless:
 
 The beacon node must serve its debug API. Keep that API on localhost or a private network.
 
+## Compute one report
+
+```bash
+node --env-file=<settings-file> src/cli.ts compute --pool <address> --ref-slot <slot>
+```
+
+Prints the report of one pool for one final slot, and the hash that members vote for. Nothing is sent.
+`report` is `null` when the slot is inside a frame and a further report would change nothing. Run
+`check` first: both nodes must still have the state of that slot, and inside a frame also the state of
+the slot the frame's value report names.
+
 ## Development
 
 Requires Node.js 24. The ABIs and the local chain tests also need
@@ -57,7 +68,8 @@ contracts/      git submodule: CointMU-Contracts at the commit this software is 
 scripts/        development scripts
 src/chain/      beacon and execution clients
 src/report/     the report rules: chain data in, report out, no I/O
-src/ops/        settings
+src/pools/      reads the pools for the report rules
+src/ops/        settings, output
 src/abi/        generated from contracts/: ABIs, commit, storage positions
 test/unit/      tests without a chain
 test/chain/     tests with the real contracts on a local anvil chain

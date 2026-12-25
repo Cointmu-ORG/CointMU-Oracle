@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { ssz } from '@lodestar/types';
 import { getBytes, Interface } from 'ethers';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
@@ -12,6 +11,7 @@ import type { Config } from '../../src/ops/config.ts';
 import { ValidatorStatus, type Hex } from '../../src/report/types.ts';
 import { deployContracts, startAnvil, type Anvil } from '../support/anvil.ts';
 import { makeState, startBeacon, type FakeBeacon } from '../support/beacon-server.ts';
+import { runCli, settings } from '../support/cli.ts';
 
 const GENESIS_TIME = 1_800_000_000;
 const SECONDS_PER_SLOT = 6;
@@ -200,18 +200,10 @@ it('fails when the nodes are on different chains', async () => {
 });
 
 it('exits with 1 on a failed check and does not print node URLs', async () => {
-  const { code, output } = await new Promise<{ code: unknown; output: string }>((resolve) => {
-    const env = {
-      ORACLE_BEACON_URL: `${beacon.url}/secret-token`,
-      ORACLE_EXECUTION_URL: 'http://127.0.0.1:1/secret-token',
-      ORACLE_CHAIN_ID: String(config.chainId),
-      ORACLE_GENESIS_TIME: String(config.genesisTime),
-      ORACLE_COMMITTEE: config.committee,
-      ORACLE_POOL_IMPLEMENTATION: config.poolImplementation,
-    };
-    execFile(process.execPath, ['src/cli.ts', 'check'], { env }, (error, stdout, stderr) => {
-      resolve({ code: error?.code, output: stdout + stderr });
-    });
+  const { code, output } = await runCli(['check'], {
+    ...settings(config),
+    ORACLE_BEACON_URL: `${beacon.url}/secret-token`,
+    ORACLE_EXECUTION_URL: 'http://127.0.0.1:1/secret-token',
   });
   expect(code).toBe(1);
   expect(output).toContain('FAIL  execution chain id: execution node: eth_chainId: ECONNREFUSED');

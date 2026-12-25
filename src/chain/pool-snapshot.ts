@@ -12,6 +12,7 @@ import {
 import type { FinalizedState } from './beacon-client.ts';
 import { PAGE_SIZE, poolInterface } from './contracts.ts';
 import type { ExecutionClient } from './execution-client.ts';
+import { toSlot, type SlotClock } from './finalized-state.ts';
 import { hexSchema } from './hex.ts';
 
 const uint = z.bigint();
@@ -37,16 +38,6 @@ const validatorPage = z.array(
 );
 const requestSchema = z.object({ shares: uint, maxAssets: uint });
 const depositSchema = z.object({ pubkey: hexSchema, amountGwei: uint });
-
-/** Turns block times into slots, as the pool does. */
-export interface SlotClock {
-  genesisTime: number;
-  secondsPerSlot: number;
-}
-
-function toSlot(clock: SlotClock, timestamp: bigint): bigint {
-  return (timestamp - BigInt(clock.genesisTime)) / BigInt(clock.secondsPerSlot);
-}
 
 /** Reads one pool at the execution block of a finalized beacon state. */
 export async function readPoolSnapshot(

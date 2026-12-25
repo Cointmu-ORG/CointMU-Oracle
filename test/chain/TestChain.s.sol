@@ -8,15 +8,18 @@ import {IStakingPoolRegistry} from "../../contracts/src/interfaces/IStakingPoolR
 import {PoolDefaults} from "../../contracts/src/pool/StakingPoolStorage.sol";
 
 /// @notice Fills a throwaway local chain for the tests: the real contracts, a committee with one
-///         member, one pool that reports to it and one that does not. The first pool has more keys
-///         than fit in one page.
+///         member, `poolCount` pools that report to it and one that does not. The first pool has
+///         more keys than fit in one page.
 contract TestChain is Script {
     uint256 internal constant KEYS = 101;
     uint256 internal constant KEYS_PER_CALL = 26;
     /// Second account of anvil. The timelock's proposer must not be the deployer.
     address internal constant MULTISIG = 0x70997970C51812dc3A010C7d01b50e0d17dc79C8;
 
-    function run(uint64 genesisTime) external returns (address committee, address pool, address impl) {
+    function run(uint64 genesisTime, uint256 poolCount)
+        external
+        returns (address committee, address pool, address impl)
+    {
         vm.startBroadcast();
         (, address me,) = vm.readCallers();
         Deployment memory d = DeployStaking.deploy(_config(me, genesisTime));
@@ -25,6 +28,9 @@ contract TestChain is Script {
         vm.startBroadcast(MULTISIG);
         pool = _createPool(d, me, d.committee, "reports");
         _createPool(d, me, me, "another oracle");
+        for (uint256 i = 1; i < poolCount; ++i) {
+            _createPool(d, me, d.committee, string.concat("reports ", vm.toString(i)));
+        }
         vm.stopBroadcast();
 
         vm.startBroadcast(me);
