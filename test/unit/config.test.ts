@@ -19,6 +19,7 @@ describe('loadConfig', () => {
       genesisTime: 1_800_000_000,
       committee: '0x00000000219ab540356cbb839cbe05303d7705fa',
       poolImplementation: '0x00000000219ab540356cbb839cbe05303d7705fa',
+      discordWebhookFile: null,
     });
   });
 

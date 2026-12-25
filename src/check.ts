@@ -3,7 +3,7 @@ import { readCommittee, readPoolImplementation, readPools } from './chain/contra
 import { ExecutionClient } from './chain/execution-client.ts';
 import { expectEqual, loadFinalizedState, type SlotClock } from './chain/finalized-state.ts';
 import { readPoolSnapshot } from './chain/pool-snapshot.ts';
-import type { Config } from './ops/config.ts';
+import { loadWebhookUrl, type Config } from './ops/config.ts';
 import { BEACON } from './report/types.ts';
 
 /**
@@ -61,6 +61,7 @@ class Checks {
     await this.#check('beacon node ready', () => this.#ready());
     const state = await this.#check('finalized state', () => this.#finalizedState());
     await this.#check('history', () => this.#history());
+    await this.#check('discord webhook', () => this.#webhook());
     if (state) await this.#check('contracts', () => this.#contracts(state.finalized));
     return this.#results;
   }
@@ -122,6 +123,13 @@ class Checks {
     const oldest = Math.max(0, (await this.#beacon.finalizedSlot()) - HISTORY_SLOTS);
     const { beacon } = await this.#load(oldest);
     return { detail: `both nodes have the state of slot ${String(beacon.blockSlot)}` };
+  }
+
+  async #webhook(): Promise<{ detail: string }> {
+    const url = await loadWebhookUrl(this.#config);
+    return {
+      detail: url === null ? 'not configured, alerts go to the log only' : 'file is private',
+    };
   }
 
   /** Loads a state and checks that the execution node has the state of the same block. */

@@ -65,6 +65,7 @@ beforeAll(async () => {
     genesisTime: GENESIS_TIME,
     committee: contracts.committee,
     poolImplementation: contracts.implementation,
+    discordWebhookFile: null,
   };
 }, SETUP_TIMEOUT_MS);
 

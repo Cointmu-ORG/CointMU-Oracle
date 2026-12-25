@@ -53,6 +53,7 @@ export async function startTestChain(poolCount: number): Promise<TestChain> {
       genesisTime: GENESIS_TIME,
       committee: contracts.committee,
       poolImplementation: contracts.implementation,
+      discordWebhookFile: null,
     },
     close: async () => {
       anvil.close();

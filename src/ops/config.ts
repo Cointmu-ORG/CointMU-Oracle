@@ -1,6 +1,7 @@
 import { isAddress } from 'ethers';
 import { z } from 'zod';
 import type { Hex } from '../report/types.ts';
+import { readSecretFile } from './secret-file.ts';
 
 const nodeUrl = z
   .url({ protocol: /^https?$/ })
@@ -28,6 +29,7 @@ const environment = z.object({
   ORACLE_GENESIS_TIME: positiveInteger,
   ORACLE_COMMITTEE: address,
   ORACLE_POOL_IMPLEMENTATION: address,
+  ORACLE_DISCORD_WEBHOOK_FILE: z.string().min(1).optional(),
 });
 
 export interface Config {
@@ -39,6 +41,8 @@ export interface Config {
   committee: Hex;
   /** The only pool implementation this instance reports for. */
   poolImplementation: Hex;
+  /** File with the Discord webhook URL. `null` = alerts go to the log only. */
+  discordWebhookFile: string | null;
 }
 
 /** Reads the settings. The error names the wrong variables but never their values. */
@@ -57,5 +61,18 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     genesisTime: result.data.ORACLE_GENESIS_TIME,
     committee: result.data.ORACLE_COMMITTEE,
     poolImplementation: result.data.ORACLE_POOL_IMPLEMENTATION,
+    discordWebhookFile: result.data.ORACLE_DISCORD_WEBHOOK_FILE ?? null,
   };
+}
+
+/** The Discord webhook URL, or `null` without one. The error never contains the file's content. */
+export async function loadWebhookUrl({
+  discordWebhookFile,
+}: Pick<Config, 'discordWebhookFile'>): Promise<string | null> {
+  if (discordWebhookFile === null) return null;
+  const url = await readSecretFile(discordWebhookFile);
+  if (!z.url({ protocol: /^https$/ }).safeParse(url).success) {
+    throw new Error(`${discordWebhookFile} must contain one https URL`);
+  }
+  return url;
 }
