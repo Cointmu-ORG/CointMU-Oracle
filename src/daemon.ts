@@ -6,10 +6,18 @@ import type { Logger } from './ops/logger.ts';
 import { SnapshotReader } from './pools/snapshots.ts';
 import { PoolWorker, type Head, type WorkerContext } from './pools/worker.ts';
 import type { Hex } from './report/types.ts';
+import type { Voter } from './vote/voter.ts';
 
 const MS_PER_SECOND = 1_000;
 /** Finality is normally 64 to 96 slots behind. Past 800 no report is possible. */
 const LATE_FINALITY_SLOTS = 256n;
+
+interface Use {
+  alerts: Alerts;
+  log: Logger;
+  /** `null` in a dry run. */
+  voter: Pick<Voter, 'vote'> | null;
+}
 
 /** Runs one worker per pool. New pools are picked up without a restart. */
 export class Daemon {
@@ -19,11 +27,11 @@ export class Daemon {
   readonly #workers = new Map<Hex, PoolWorker>();
   #committee: string | null = null;
 
-  constructor(config: Config, nodes: Nodes, output: { alerts: Alerts; log: Logger }) {
+  constructor(config: Config, nodes: Nodes, use: Use) {
     this.#config = config;
     this.#nodes = nodes;
     const reader = new SnapshotReader(nodes, config);
-    this.#context = { nodes, committee: config.committee, reader, ...output };
+    this.#context = { nodes, committee: config.committee, reader, ...use };
   }
 
   /**
@@ -32,8 +40,9 @@ export class Daemon {
    */
   async round(): Promise<{ finished: Promise<unknown> }> {
     try {
-      const head = await this.#readHead();
-      const pools = await this.#readPools(head.block.hash);
+      const { block, slots } = await this.#readHead();
+      const { pools, membersVersion } = await this.#readPools(block.hash);
+      const head = { block, slots, membersVersion };
       return { finished: Promise.all(pools.map((worker) => worker.run(head))) };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'unknown error';
@@ -42,7 +51,7 @@ export class Daemon {
     }
   }
 
-  async #readHead(): Promise<Head> {
+  async #readHead(): Promise<Pick<Head, 'block' | 'slots'>> {
     const { beacon, execution, clock } = this.#nodes;
     if (!(await beacon.isReady())) {
       throw new Error('the beacon node is syncing, or its execution node is offline');
@@ -60,16 +69,20 @@ export class Daemon {
     return { block, slots: { finalizedSlot, currentSlot: toSlot(clock, BigInt(block.timestamp)) } };
   }
 
-  async #readPools(blockHash: Hex): Promise<PoolWorker[]> {
+  async #readPools(blockHash: Hex): Promise<{ pools: PoolWorker[]; membersVersion: bigint }> {
     const { execution } = this.#nodes;
     const { alerts } = this.#context;
     const { committee, poolImplementation } = this.#config;
-    const { registry, members, quorum } = await readCommittee(execution, committee, blockHash);
+    const { registry, members, quorum, membersVersion } = await readCommittee(
+      execution,
+      committee,
+      blockHash,
+    );
     const implementation = await readPoolImplementation(execution, registry, blockHash);
     if (implementation !== poolImplementation) {
       const message = `the pools run ${implementation}. Reports stop until this instance supports it`;
       alerts.send({ level: 'critical', kind: 'unknown-implementation', message });
-      return [];
+      return { pools: [], membersVersion };
     }
     const text = `quorum ${String(quorum)} of ${members.join(', ')}`;
     if (this.#committee !== null && this.#committee !== text) {
@@ -91,6 +104,6 @@ export class Daemon {
     }
     this.#committee = text;
     // A pool that moved to another oracle keeps its worker, but gets no more rounds.
-    return pools.flatMap((pool) => this.#workers.get(pool) ?? []);
+    return { pools: pools.flatMap((pool) => this.#workers.get(pool) ?? []), membersVersion };
   }
 }

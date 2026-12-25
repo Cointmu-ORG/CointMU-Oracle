@@ -54,6 +54,8 @@ export async function startTestChain(poolCount: number): Promise<TestChain> {
       committee: contracts.committee,
       poolImplementation: contracts.implementation,
       discordWebhookFile: null,
+      keyFiles: null,
+      maxFeePerGasCap: null,
     },
     close: async () => {
       anvil.close();

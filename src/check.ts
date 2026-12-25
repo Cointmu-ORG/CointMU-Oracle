@@ -5,6 +5,7 @@ import { expectEqual, loadFinalizedState, type SlotClock } from './chain/finaliz
 import { readPoolSnapshot } from './chain/pool-snapshot.ts';
 import { loadWebhookUrl, type Config } from './ops/config.ts';
 import { BEACON } from './report/types.ts';
+import { loadMemberKey } from './vote/member-key.ts';
 
 /**
  * How far back both nodes must keep state: a continuation reads its opening report's slot again, up
@@ -62,6 +63,7 @@ class Checks {
     const state = await this.#check('finalized state', () => this.#finalizedState());
     await this.#check('history', () => this.#history());
     await this.#check('discord webhook', () => this.#webhook());
+    await this.#check('member key', () => this.#memberKey());
     if (state) await this.#check('contracts', () => this.#contracts(state.finalized));
     return this.#results;
   }
@@ -130,6 +132,12 @@ class Checks {
     return {
       detail: url === null ? 'not configured, alerts go to the log only' : 'file is private',
     };
+  }
+
+  async #memberKey(): Promise<{ detail: string }> {
+    const { keyFiles } = this.#config;
+    if (keyFiles === null) return { detail: 'not configured, this instance cannot vote' };
+    return { detail: (await loadMemberKey(keyFiles)).address };
   }
 
   /** Loads a state and checks that the execution node has the state of the same block. */

@@ -66,6 +66,8 @@ beforeAll(async () => {
     committee: contracts.committee,
     poolImplementation: contracts.implementation,
     discordWebhookFile: null,
+    keyFiles: null,
+    maxFeePerGasCap: null,
   };
 }, SETUP_TIMEOUT_MS);
 

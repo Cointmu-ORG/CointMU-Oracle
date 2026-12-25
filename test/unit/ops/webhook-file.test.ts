@@ -26,7 +26,7 @@ it('reads the URL, and needs none', async () => {
 
 it.each([0o440, 0o404, 0o420])('refuses mode %o', async (mode) => {
   await chmod(file, mode);
-  await expect(load(file)).rejects.toThrow('must not be accessible by group or others');
+  await expect(load(file)).rejects.toThrow('must be readable by its owner only');
 });
 
 it('refuses a file in a git work tree, also through a link', async () => {

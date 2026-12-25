@@ -1,7 +1,10 @@
 import { isAddress } from 'ethers';
 import { z } from 'zod';
 import type { Hex } from '../report/types.ts';
+import type { KeyFiles } from '../vote/member-key.ts';
 import { readSecretFile } from './secret-file.ts';
+
+const WEI_PER_GWEI = 1_000_000_000n;
 
 const nodeUrl = z
   .url({ protocol: /^https?$/ })
@@ -22,6 +25,8 @@ const positiveInteger = z
   .transform(Number)
   .refine(Number.isSafeInteger, 'is too large');
 
+const filePath = z.string().min(1);
+
 const environment = z.object({
   ORACLE_BEACON_URL: nodeUrl,
   ORACLE_EXECUTION_URL: nodeUrl,
@@ -29,7 +34,10 @@ const environment = z.object({
   ORACLE_GENESIS_TIME: positiveInteger,
   ORACLE_COMMITTEE: address,
   ORACLE_POOL_IMPLEMENTATION: address,
-  ORACLE_DISCORD_WEBHOOK_FILE: z.string().min(1).optional(),
+  ORACLE_DISCORD_WEBHOOK_FILE: filePath.optional(),
+  ORACLE_KEYSTORE_FILE: filePath.optional(),
+  ORACLE_PASSWORD_FILE: filePath.optional(),
+  ORACLE_MAX_FEE_PER_GAS_CAP_GWEI: positiveInteger.optional(),
 });
 
 export interface Config {
@@ -43,6 +51,10 @@ export interface Config {
   poolImplementation: Hex;
   /** File with the Discord webhook URL. `null` = alerts go to the log only. */
   discordWebhookFile: string | null;
+  /** The member's key. `null` = this instance cannot vote. */
+  keyFiles: KeyFiles | null;
+  /** The most a vote may offer, in wei per gas. `null` = the voter's default. */
+  maxFeePerGasCap: bigint | null;
 }
 
 /** Reads the settings. The error names the wrong variables but never their values. */
@@ -54,6 +66,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     );
     throw new Error(`invalid configuration: ${problems.join('; ')}`);
   }
+  const { ORACLE_KEYSTORE_FILE: keystoreFile, ORACLE_PASSWORD_FILE: passwordFile } = result.data;
+  if ((keystoreFile === undefined) !== (passwordFile === undefined)) {
+    throw new Error(
+      'invalid configuration: set both ORACLE_KEYSTORE_FILE and ORACLE_PASSWORD_FILE, or none',
+    );
+  }
+  const capGwei = result.data.ORACLE_MAX_FEE_PER_GAS_CAP_GWEI;
   return {
     beaconUrl: result.data.ORACLE_BEACON_URL,
     executionUrl: result.data.ORACLE_EXECUTION_URL,
@@ -62,6 +81,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     committee: result.data.ORACLE_COMMITTEE,
     poolImplementation: result.data.ORACLE_POOL_IMPLEMENTATION,
     discordWebhookFile: result.data.ORACLE_DISCORD_WEBHOOK_FILE ?? null,
+    keyFiles:
+      keystoreFile !== undefined && passwordFile !== undefined
+        ? { keystoreFile, passwordFile }
+        : null,
+    maxFeePerGasCap: capGwei === undefined ? null : BigInt(capGwei) * WEI_PER_GWEI,
   };
 }
 
@@ -70,9 +94,9 @@ export async function loadWebhookUrl({
   discordWebhookFile,
 }: Pick<Config, 'discordWebhookFile'>): Promise<string | null> {
   if (discordWebhookFile === null) return null;
-  const url = await readSecretFile(discordWebhookFile);
+  const url = (await readSecretFile('webhook file', discordWebhookFile)).trim();
   if (!z.url({ protocol: /^https$/ }).safeParse(url).success) {
-    throw new Error(`${discordWebhookFile} must contain one https URL`);
+    throw new Error('webhook file: must contain one https URL');
   }
   return url;
 }

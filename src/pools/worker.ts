@@ -4,11 +4,12 @@ import type { ExecutionBlock } from '../chain/execution-client.ts';
 import type { Nodes } from '../chain/finalized-state.ts';
 import { readPoolHead, type PoolHead } from '../chain/pool-snapshot.ts';
 import type { Alert, Alerts } from '../ops/alerts.ts';
-import type { Logger } from '../ops/logger.ts';
+import type { Logger, LogLevel } from '../ops/logger.ts';
 import { buildReport, hashReport, type OracleReport } from '../report/build.ts';
 import { continuationSlots, valueDueSlot, valueSlots, type ChainSlots } from '../report/slots.ts';
 import type { Hex, ReportProgress, Snapshot } from '../report/types.ts';
 import { describeDifference, finalizationAlerts, lossAlerts, progressAlerts } from './alerts.ts';
+import type { Voter } from '../vote/voter.ts';
 import type { SnapshotReader } from './snapshots.ts';
 
 /** `PoolConstants.MAX_REPORT_AGE_SLOTS`: an older vote cannot land any more. */
@@ -20,6 +21,7 @@ const LANDING_WAIT_SLOTS = 32n;
 export interface Head {
   readonly block: ExecutionBlock;
   readonly slots: ChainSlots;
+  readonly membersVersion: bigint;
 }
 
 export interface WorkerContext {
@@ -28,11 +30,25 @@ export interface WorkerContext {
   readonly reader: SnapshotReader;
   readonly alerts: Alerts;
   readonly log: Logger;
+  /** `null` in a dry run. */
+  readonly voter: Pick<Voter, 'vote'> | null;
 }
 
 interface Result {
   report: OracleReport | null;
   hash: string | null;
+}
+
+/** A vote that did not get through. The candidate stays open. */
+class VoteError extends Error {
+  readonly level: LogLevel;
+  readonly kind: string;
+
+  constructor(level: LogLevel, kind: string, message: string) {
+    super(message);
+    this.level = level;
+    this.kind = kind;
+  }
 }
 
 /** Follows one pool. Everything it remembers can be read from the chain again after a restart. */
@@ -45,6 +61,7 @@ export class PoolWorker {
   readonly #failures = new Map<bigint, number>();
   #isBusy = false;
   #waitUntilSlot = 0n;
+  #membersVersion = 0n;
   #lastSeen: { blockNumber: number; unrecognisedAssetsWei: bigint } | null = null;
 
   constructor(pool: Hex, context: WorkerContext) {
@@ -61,6 +78,7 @@ export class PoolWorker {
         const { nodes } = this.#context;
         const pool = await readPoolHead(nodes.execution, nodes.clock, this.#pool, head.block.hash);
         this.#forget(head.slots.currentSlot);
+        if (head.membersVersion !== this.#membersVersion) this.#startNewBallots(head);
         await this.#guard('watch-failed', () => this.#watch(head, pool));
         await this.#guard('report-failed', () => this.#reportNext(head.slots, pool.progress));
         await this.#guard('compare-failed', () => this.#compareVotes(head));
@@ -91,8 +109,30 @@ export class PoolWorker {
     if (refSlot === undefined) return;
 
     const result = await this.#compute(refSlot, (snapshot) => isCurrent(snapshot, progress));
+    if (result?.report) await this.#vote(refSlot, result.report);
     this.#tried.add(refSlot);
     if (result?.report) this.#waitUntilSlot = slots.currentSlot + LANDING_WAIT_SLOTS;
+  }
+
+  /** Throws when the candidate has to be tried again. */
+  async #vote(refSlot: bigint, report: OracleReport): Promise<void> {
+    const { voter, log } = this.#context;
+    if (!voter) return;
+    const result = await voter.vote(this.#pool, report).catch((error: unknown) => {
+      throw new VoteError('warning', 'vote-failed', messageOf(error));
+    });
+    if (result.status === 'rejected') {
+      // The next round tries another candidate first. This one comes back if all are refused, for
+      // example while the guardian has paused reports.
+      this.#countFailure(refSlot);
+      const message = `the pool refuses the report for slot ${String(refSlot)}: ${result.error}`;
+      throw new VoteError('critical', 'vote-rejected', message);
+    }
+    log('info', 'vote', { pool: this.#pool, refSlot, ...result });
+    if (result.status === 'skipped' && result.reason === 'not-a-member') {
+      const message = 'the key of this instance is not a member of the committee, it cannot vote';
+      this.#alert([{ level: 'warning', kind: 'not-a-member', message }]);
+    }
   }
 
   /** Checks the votes of all members, also those for slots this instance came too late for. */
@@ -143,15 +183,26 @@ export class PoolWorker {
       if (report) this.#alert(finalizationAlerts(input, report));
       return result;
     } catch (error) {
-      this.#failures.set(refSlot, (this.#failures.get(refSlot) ?? 0) + 1);
+      this.#countFailure(refSlot);
       throw error;
     }
+  }
+
+  #countFailure(refSlot: bigint): void {
+    this.#failures.set(refSlot, (this.#failures.get(refSlot) ?? 0) + 1);
   }
 
   /** The slot with the fewest failures, then the first. So a slot that always fails blocks none. */
   #pick(slots: readonly bigint[]): bigint | undefined {
     const failures = (slot: bigint): number => this.#failures.get(slot) ?? 0;
     return slots.toSorted((a, b) => failures(a) - failures(b))[0];
+  }
+
+  /** New members void every open vote, so candidates voted for before count again. */
+  #startNewBallots({ membersVersion }: Head): void {
+    this.#membersVersion = membersVersion;
+    this.#tried.clear();
+    this.#waitUntilSlot = 0n;
   }
 
   #forget(currentSlot: bigint): void {
@@ -165,13 +216,12 @@ export class PoolWorker {
     try {
       await action();
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'unknown error';
-      const isUnknownFork = error instanceof UnsupportedForkError;
-      this.#alert([
-        isUnknownFork
-          ? { level: 'critical', kind: 'unknown-fork', message }
-          : { level: 'warning', kind, message },
-      ]);
+      const message = messageOf(error);
+      if (error instanceof UnsupportedForkError) {
+        this.#alert([{ level: 'critical', kind: 'unknown-fork', message }]);
+      } else if (error instanceof VoteError) {
+        this.#alert([{ level: error.level, kind: error.kind, message }]);
+      } else this.#alert([{ level: 'warning', kind, message }]);
     }
   }
 
@@ -188,4 +238,8 @@ export function isCurrent({ refSlot, pool }: Snapshot, head: ReportProgress): bo
   const { lastValueRefSlot, isReportHeld } = pool.progress;
   const isInFrame = refSlot < valueDueSlot(head);
   return lastValueRefSlot === head.lastValueRefSlot && !(isInFrame && isReportHeld);
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : 'unknown error';
 }
