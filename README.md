@@ -6,8 +6,8 @@ runs one instance. It reads finalized chain data, computes a report for every po
 A report reaches a pool when enough members voted for exactly the same one.
 
 > [!WARNING]
-> **In development. Unaudited. It cannot report yet.** This repo holds the project setup and the
-> contract ABIs only.
+> **In development. Unaudited. It cannot report yet.** It can read a beacon node
+> and an execution node and check them, nothing more.
 
 ## Who you trust
 
@@ -24,22 +24,42 @@ five servers exist, and before pools take deposits from anyone other than the ma
 outside the maintainers are a later goal. Adding one needs a `setMembers` call on the committee and
 an instance run by the new member, and no change to this software.
 
+## Check the nodes
+
+```bash
+node --env-file=<settings-file> src/cli.ts check
+```
+
+[`.env.example`](.env.example) lists the settings. Keep the filled-in file outside this repo. The
+command sends no transaction and needs no key. It exits with 1 unless:
+
+- both nodes are on the configured chain, and the beacon chain settings are those the rules assume;
+- the latest final beacon state has the state root of its block, and the fork is `fulu`;
+- both nodes still have the state from 8 100 slots earlier. Nodes with default pruning may not;
+- the pools of the committee run the configured implementation and can be read.
+
+The beacon node must serve its debug API. Keep that API on localhost or a private network.
+
 ## Development
 
-Requires Node.js 24. Regenerating the ABIs also needs [Foundry](https://book.getfoundry.sh/)
-v1.10.1.
+Requires Node.js 24. The ABIs and the local chain tests also need
+[Foundry](https://book.getfoundry.sh/) v1.10.1.
 
 ```bash
 git clone --recurse-submodules https://github.com/Cointmu-ORG/CointMU-Oracle.git
 npm ci
 npm run format:check && npm run lint && npm run typecheck && npm test
+npm run test:chain
 ```
 
 ```
 contracts/      git submodule: CointMU-Contracts at the commit this software is written for
 scripts/        development scripts
+src/chain/      beacon and execution clients
+src/ops/        settings
 src/abi/        generated from contracts/: ABIs, commit, storage positions
-test/           tests
+test/unit/      tests without a chain
+test/chain/     tests with the real contracts on a local anvil chain
 tools/layout/   Solidity file that makes the compiler print the pool's storage layout
 ```
 
@@ -49,7 +69,7 @@ The submodule commit is the only place that sets the contract version. To move i
 
 ```bash
 git -C contracts fetch && git -C contracts checkout <commit>
-git -C contracts submodule update --init lib/openzeppelin-contracts
+git -C contracts submodule update --init
 git add contracts
 npm run abi:sync
 ```

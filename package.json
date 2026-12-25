@@ -14,7 +14,8 @@
     "format:check": "prettier --check .",
     "lint": "eslint .",
     "typecheck": "tsc",
-    "test": "vitest run"
+    "test": "vitest run test/unit",
+    "test:chain": "vitest run test/chain"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -25,5 +26,10 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.77.0",
     "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "@lodestar/types": "2.0.0",
+    "ethers": "6.18.0",
+    "zod": "4.6.7"
   }
 }
