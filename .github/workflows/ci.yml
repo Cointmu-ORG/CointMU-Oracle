@@ -49,14 +49,18 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
+          cache: npm
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           version: v1.10.1
+      - run: npm ci
       - run: npm run abi:sync
       - name: Compare with the committed files
         run: |
           git add --intent-to-add src/abi
           git diff --exit-code -- src/abi
+      - name: Test against the contracts on a local chain
+        run: npm run test:chain
 
   secrets:
     runs-on: ubuntu-24.04
