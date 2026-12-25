@@ -6,8 +6,8 @@ runs one instance. It reads finalized chain data, computes a report for every po
 A report reaches a pool when enough members voted for exactly the same one.
 
 > [!WARNING]
-> **In development. Unaudited. It cannot report yet.** It can check a
-> beacon node and an execution node and compute a report from them, nothing more.
+> **In development. Unaudited. It cannot report yet.** It can compute
+> the reports and compare them with the members' votes, but it cannot vote.
 
 ## Who you trust
 
@@ -36,7 +36,8 @@ command sends no transaction and needs no key. It exits with 1 unless:
 - both nodes are on the configured chain, and the beacon chain settings are those the rules assume;
 - the latest final beacon state has the state root of its block, and the fork is `fulu`;
 - both nodes still have the state from 8 100 slots earlier. Nodes with default pruning may not;
-- the pools of the committee run the configured implementation and can be read.
+- the pools of the committee run the configured implementation and can be read;
+- the Discord webhook file, if there is one, is private.
 
 The beacon node must serve its debug API. Keep that API on localhost or a private network.
 
@@ -50,6 +51,28 @@ Prints the report of one pool for one final slot, and the hash that members vote
 `report` is `null` when the slot is inside a frame and a further report would change nothing. Run
 `check` first: both nodes must still have the state of that slot, and inside a frame also the state of
 the slot the frame's value report names.
+
+## Dry run
+
+```bash
+node --env-file=<settings-file> src/cli.ts run --dry-run
+```
+
+Runs the checks above and stops if one fails. Then it follows every pool of the committee, computes
+each report as a member would, and compares its hash with the members' votes. It needs no key and sends
+no transaction, so it also works as a monitor. New pools are picked up without a restart. It keeps
+nothing on disk.
+
+Output is one JSON line per event. With `ORACLE_DISCORD_WEBHOOK_FILE` alerts also go to Discord:
+
+| Level    | When                                                                                                                                                       |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Critical | A member voted for another report; no value report 900 slots after it was due; a report is held; unknown fork or pool implementation                       |
+| Warning  | A value report is 300 slots late; no finality for 256 slots; a node fails or lacks history; withdrawals wait for a slashing penalty; a report shows a loss |
+| Info     | Start, stop, new pool, changed members                                                                                                                     |
+
+A warning or critical alert is repeated once an hour at most, per pool and kind. Losses that landed
+while the instance was down are not reported.
 
 ## Development
 
@@ -68,8 +91,8 @@ contracts/      git submodule: CointMU-Contracts at the commit this software is 
 scripts/        development scripts
 src/chain/      beacon and execution clients
 src/report/     the report rules: chain data in, report out, no I/O
-src/pools/      reads the pools for the report rules
-src/ops/        settings, output
+src/pools/      one worker per pool: which slot, which report, which alerts
+src/ops/        settings, log, Discord
 src/abi/        generated from contracts/: ABIs, commit, storage positions
 test/unit/      tests without a chain
 test/chain/     tests with the real contracts on a local anvil chain

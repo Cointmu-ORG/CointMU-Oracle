@@ -12,7 +12,7 @@ export const PAGE_SIZE = 100;
 
 const toInterface = (abi: unknown): Interface => new Interface(abi as InterfaceAbi);
 export const poolInterface = toInterface(stakingPoolAbi);
-const committeeInterface = toInterface(oracleCommitteeAbi);
+export const committeeInterface = toInterface(oracleCommitteeAbi);
 const registryInterface = toInterface(stakingPoolRegistryAbi);
 // OpenZeppelin's UpgradeableBeacon, which is not one of the generated ABIs.
 const beaconInterface = new Interface(['function implementation() view returns (address)']);

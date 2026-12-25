@@ -4,10 +4,12 @@ import { runChecks } from './check.ts';
 import { computeReport } from './compute.ts';
 import { loadConfig } from './ops/config.ts';
 import { toJson } from './ops/json.ts';
+import { dryRun } from './run.ts';
 import type { Hex } from './report/types.ts';
 
 const USAGE = `usage: node src/cli.ts check
-       node src/cli.ts compute --pool <address> --ref-slot <slot>`;
+       node src/cli.ts compute --pool <address> --ref-slot <slot>
+       node src/cli.ts run --dry-run`;
 
 async function check(): Promise<void> {
   const results = await runChecks(loadConfig(process.env));
@@ -24,16 +26,34 @@ async function compute(pool: string, refSlot: string): Promise<void> {
   console.log(toJson(await computeReport(loadConfig(process.env), address, BigInt(refSlot)), 2));
 }
 
+async function run(): Promise<void> {
+  const stop = new AbortController();
+  for (const name of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(name, () => {
+      stop.abort();
+    });
+  }
+  await dryRun(loadConfig(process.env), stop.signal);
+  // Requests of a round that is still running would keep the process alive.
+  process.exit();
+}
+
 function parseCommand(): () => Promise<void> {
   try {
     const { positionals, values } = parseArgs({
       allowPositionals: true,
-      options: { pool: { type: 'string' }, 'ref-slot': { type: 'string' } },
+      options: {
+        pool: { type: 'string' },
+        'ref-slot': { type: 'string' },
+        'dry-run': { type: 'boolean' },
+      },
     });
-    const [command, ...rest] = positionals;
     const { pool, 'ref-slot': refSlot } = values;
-    if (rest.length === 0 && command === 'check' && Object.keys(values).length === 0) return check;
-    if (rest.length === 0 && command === 'compute' && pool !== undefined && refSlot !== undefined) {
+    const options = Object.keys(values).map((name) => `--${name}`);
+    const command = [...positionals, ...options.sort()].join(' ');
+    if (command === 'check') return check;
+    if (command === 'run --dry-run') return run;
+    if (command === 'compute --pool --ref-slot' && pool !== undefined && refSlot !== undefined) {
       return () => compute(pool, refSlot);
     }
   } catch {
