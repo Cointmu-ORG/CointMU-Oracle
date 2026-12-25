@@ -56,6 +56,7 @@ npm run test:chain
 contracts/      git submodule: CointMU-Contracts at the commit this software is written for
 scripts/        development scripts
 src/chain/      beacon and execution clients
+src/report/     the report rules: chain data in, report out, no I/O
 src/ops/        settings
 src/abi/        generated from contracts/: ABIs, commit, storage positions
 test/unit/      tests without a chain
