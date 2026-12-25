@@ -11,6 +11,8 @@ import { guard, Sender, type SendTiming } from './sender.ts';
 const REQUEST_TIMEOUT_MS = 30_000;
 /** Ten slots of 6 seconds before a vote is sent again with a higher fee. */
 const DEFAULT_TIMING: SendTiming = { pollMs: 2_000, replaceAfterMs: 60_000 };
+/** 100 gwei: a vote with the largest gas limit then costs at most 1.7 CMU. */
+const DEFAULT_MAX_FEE_PER_GAS_CAP = 100_000_000_000n;
 /** What the committee itself uses at most: two new storage slots, two events, the pool lookup. */
 const COMMITTEE_GAS = 300_000n;
 /** EIP-7825: no transaction may ask for more. */
@@ -24,6 +26,8 @@ export interface VoterOptions {
   committee: Hex;
   wallet: Wallet;
   timing?: SendTiming;
+  /** The most a vote may offer, in wei per gas, whatever the node suggests. 100 gwei by default. */
+  maxFeePerGasCap?: bigint;
 }
 
 export type SkipReason = 'not-a-member' | 'already-voted' | 'already-landed';
@@ -43,15 +47,25 @@ export class Voter {
   readonly #sender: Sender;
   #queue: Promise<unknown> = Promise.resolve();
 
-  constructor({ executionUrl, chainId, committee, wallet, timing }: VoterOptions) {
+  constructor(options: VoterOptions) {
+    const { executionUrl, chainId, committee, wallet, timing = DEFAULT_TIMING } = options;
+    const { maxFeePerGasCap = DEFAULT_MAX_FEE_PER_GAS_CAP } = options;
     const request = new FetchRequest(executionUrl);
     request.timeout = REQUEST_TIMEOUT_MS;
     const network = Network.from(chainId);
     // No cache: the sender polls the same values until they change.
-    const options = { staticNetwork: network, cacheTimeout: -1 };
-    this.#provider = new JsonRpcProvider(request, network, options);
+    this.#provider = new JsonRpcProvider(request, network, {
+      staticNetwork: network,
+      cacheTimeout: -1,
+    });
     this.#execution = new ExecutionClient(executionUrl, chainId);
-    this.#sender = new Sender(this.#provider, wallet, chainId, timing ?? DEFAULT_TIMING);
+    this.#sender = new Sender({
+      provider: this.#provider,
+      wallet,
+      chainId,
+      timing,
+      maxFeePerGasCap,
+    });
     this.#committee = committee;
     this.address = hexSchema.parse(wallet.address);
   }

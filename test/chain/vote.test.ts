@@ -19,6 +19,7 @@ const CLOCK = { genesisTime: 1_800_000_000, secondsPerSlot: 6 };
 const DEPLOY_SLOT = 9_000;
 const SLOTS_PER_TEST = 20;
 const QUORUM = 3;
+const GWEI = 1_000_000_000n;
 /** Second account of anvil, the proposer of the test timelock. */
 const MULTISIG = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const SETUP_TIMEOUT_MS = 180_000;
@@ -29,7 +30,12 @@ const FAST = { pollMs: 20, replaceAfterMs: 300 };
 const PATIENT = { pollMs: 20, replaceAfterMs: 60_000 };
 const pendingBlock = z.object({
   transactions: z.array(
-    z.object({ from: z.string(), nonce: z.string(), maxPriorityFeePerGas: z.string() }),
+    z.object({
+      from: z.string(),
+      nonce: z.string(),
+      maxFeePerGas: z.string(),
+      maxPriorityFeePerGas: z.string(),
+    }),
   ),
 });
 
@@ -77,6 +83,12 @@ const fund = (address: string): Promise<unknown> =>
 const setMining = (isOn: boolean): Promise<unknown> => provider.send('evm_setAutomine', [isOn]);
 const nonceOf = (wallet: Wallet): Promise<number> => provider.getTransactionCount(wallet.address);
 
+async function suggestedMaxFee(): Promise<bigint> {
+  const { maxFeePerGas } = await provider.getFeeData();
+  if (maxFeePerGas === null) throw new Error('no fee suggestion');
+  return maxFeePerGas;
+}
+
 /** Replaces the committee's members through the timelock, as the maintainers would. */
 async function setMembers(members: Wallet[]): Promise<void> {
   const call = committeeInterface.encodeFunctionData('setMembers', [
@@ -100,10 +112,11 @@ async function setMembers(members: Wallet[]): Promise<void> {
   }
 }
 
-function voter(wallet: Wallet | undefined, timing = PATIENT): Voter {
+function voter(wallet: Wallet | undefined, timing = PATIENT, maxFeePerGasCap?: bigint): Voter {
   if (!wallet) throw new Error('no such member');
   const { url: executionUrl, chainId } = anvil;
-  const created = new Voter({ executionUrl, chainId, committee, wallet, timing });
+  const cap = maxFeePerGasCap === undefined ? {} : { maxFeePerGasCap };
+  const created = new Voter({ executionUrl, chainId, committee, wallet, timing, ...cap });
   voters.push(created);
   return created;
 }
@@ -137,7 +150,7 @@ async function lastReportSlot(): Promise<unknown> {
 async function pendingVote(
   wallet: Wallet,
   matches: (tip: bigint) => boolean = () => true,
-): Promise<{ nonce: number; tip: bigint }> {
+): Promise<{ nonce: number; tip: bigint; maxFee: bigint }> {
   for (;;) {
     const block = pendingBlock.parse(
       await provider.send('eth_getBlockByNumber', ['pending', true]),
@@ -147,7 +160,13 @@ async function pendingVote(
         from.toLowerCase() === wallet.address.toLowerCase() &&
         matches(BigInt(maxPriorityFeePerGas)),
     );
-    if (found) return { nonce: Number(found.nonce), tip: BigInt(found.maxPriorityFeePerGas) };
+    if (found) {
+      return {
+        nonce: Number(found.nonce),
+        tip: BigInt(found.maxPriorityFeePerGas),
+        maxFee: BigInt(found.maxFeePerGas),
+      };
+    }
     await new Promise((resolve) => setTimeout(resolve, FAST.pollMs));
   }
 }
@@ -229,6 +248,39 @@ it('replaces a stuck vote with a higher fee, at the same nonce', async () => {
   await setMining(true);
   await anvil.mineAt(timeOf(refSlot + 2));
   expect(await vote).toMatchObject({ status: 'voted' });
+  expect(await nonceOf(member(0))).toBe(before + 1);
+});
+
+it('never offers more than the fee cap, whatever the node suggests', async () => {
+  const cap = (await suggestedMaxFee()) / 2n;
+  const result = await voter(member(0), PATIENT, cap).vote(pool, report());
+  if (result.status !== 'voted') throw new Error(result.status);
+  const sent = await provider.getTransaction(result.transactionHash);
+  expect(sent?.maxFeePerGas).toBe(cap);
+});
+
+it('has a fee cap by default', async () => {
+  await provider.send('anvil_setNextBlockBaseFeePerGas', [toQuantity(90n * GWEI)]);
+  await anvil.mineAt(timeOf(refSlot + 2));
+  expect(await suggestedMaxFee()).toBeGreaterThan(100n * GWEI);
+  const result = await voter(member(0)).vote(pool, report());
+  if (result.status !== 'voted') throw new Error(result.status);
+  const sent = await provider.getTransaction(result.transactionHash);
+  expect(sent?.maxFeePerGas).toBe(100n * GWEI);
+  await provider.send('anvil_setNextBlockBaseFeePerGas', [toQuantity(GWEI)]);
+  await anvil.mineAt(timeOf(refSlot + 3));
+});
+
+it('raises a stuck vote up to the fee cap, then fails and names the cap', async () => {
+  const before = await nonceOf(member(0));
+  // Less than the doubled fee of the first replacement.
+  const cap = ((await suggestedMaxFee()) * 3n) / 2n;
+  await setMining(false);
+  const vote = voter(member(0), FAST, cap).vote(pool, report());
+  await expect(vote).rejects.toThrow(`the fee cap of ${String(cap)} wei per gas`);
+  expect((await pendingVote(member(0))).maxFee).toBe(cap);
+  await setMining(true);
+  await anvil.mineAt(timeOf(refSlot + 2));
   expect(await nonceOf(member(0))).toBe(before + 1);
 });
 

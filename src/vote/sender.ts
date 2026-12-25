@@ -12,6 +12,15 @@ export interface SendTiming {
   replaceAfterMs: number;
 }
 
+export interface SenderOptions {
+  provider: JsonRpcProvider;
+  wallet: Wallet;
+  chainId: number;
+  timing: SendTiming;
+  /** No transaction offers more than this, in wei per gas. */
+  maxFeePerGasCap: bigint;
+}
+
 export interface Call {
   to: Hex;
   data: string;
@@ -32,12 +41,14 @@ export class Sender {
   readonly #wallet: Wallet;
   readonly #chainId: number;
   readonly #timing: SendTiming;
+  readonly #maxFeePerGasCap: bigint;
 
-  constructor(provider: JsonRpcProvider, wallet: Wallet, chainId: number, timing: SendTiming) {
+  constructor({ provider, wallet, chainId, timing, maxFeePerGasCap }: SenderOptions) {
     this.#provider = provider;
     this.#wallet = wallet;
     this.#chainId = chainId;
     this.#timing = timing;
+    this.#maxFeePerGasCap = maxFeePerGasCap;
   }
 
   /** Gives transactions sent before a restart the time to be mined. */
@@ -53,7 +64,14 @@ export class Sender {
     let fees = await this.#suggestedFees();
     let problem = '';
     for (let replacements = 0; replacements <= MAX_REPLACEMENTS; replacements += 1) {
-      if (replacements > 0) fees = higherFees(fees, await this.#suggestedFees());
+      if (replacements > 0) {
+        const higher = this.#capped(higherFees(fees, await this.#suggestedFees()));
+        if (!isReplacement(higher, fees)) {
+          problem = `, and the fee cap of ${String(this.#maxFeePerGasCap)} wei per gas stops a higher offer${problem}`;
+          break;
+        }
+        fees = higher;
+      }
       const sent = await this.#broadcast({ ...call, ...fees, nonce });
       hashes.push(sent.hash);
       if (sent.error !== undefined) problem = `: ${describeError(sent.error)}`;
@@ -106,11 +124,27 @@ export class Sender {
     if (maxFeePerGas === null || maxPriorityFeePerGas === null) {
       throw new Error('execution node: the chain has no EIP-1559 fees');
     }
-    return { maxFeePerGas, maxPriorityFeePerGas };
+    return this.#capped({ maxFeePerGas, maxPriorityFeePerGas });
+  }
+
+  #capped({ maxFeePerGas, maxPriorityFeePerGas }: Fees): Fees {
+    const cap = (fee: bigint): bigint =>
+      fee < this.#maxFeePerGasCap ? fee : this.#maxFeePerGasCap;
+    return {
+      maxFeePerGas: cap(maxFeePerGas),
+      maxPriorityFeePerGas: cap(maxPriorityFeePerGas),
+    };
   }
 }
 
 /** Nodes accept a replacement only when both fees rise by at least a tenth. */
+function isReplacement(fees: Fees, last: Fees): boolean {
+  return (
+    fees.maxFeePerGas * 10n >= last.maxFeePerGas * 11n &&
+    fees.maxPriorityFeePerGas * 10n >= last.maxPriorityFeePerGas * 11n
+  );
+}
+
 function higherFees(last: Fees, suggested: Fees): Fees {
   const higher = (a: bigint, b: bigint): bigint => (a * 2n > b ? a * 2n : b) || 1n;
   return {
