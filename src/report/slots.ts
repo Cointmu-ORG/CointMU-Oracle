@@ -13,12 +13,19 @@ export interface ChainSlots {
   readonly currentSlot: bigint;
 }
 
+/** The first slot the next value report can name. */
+export function valueDueSlot({
+  lastRefSlot,
+  lastValueRefSlot,
+  landedSlot,
+}: ReportProgress): bigint {
+  if (lastValueRefSlot === 0n) return lastRefSlot + 1n;
+  return max(lastValueRefSlot + FRAME_SLOTS, (landedSlot ?? 0n) + 1n);
+}
+
 /** Slots for the next value report, oldest first. Empty while none is due or usable. */
 export function valueSlots(progress: ReportProgress, chain: ChainSlots): bigint[] {
-  const { lastRefSlot, lastValueRefSlot } = progress;
-  if (lastValueRefSlot === 0n) return candidates(lastRefSlot + 1n, chain, chain.finalizedSlot);
-  const base = max(lastValueRefSlot + FRAME_SLOTS, (progress.landedSlot ?? 0n) + 1n);
-  return candidates(base, chain, chain.finalizedSlot);
+  return candidates(valueDueSlot(progress), chain, chain.finalizedSlot);
 }
 
 /** Slots for a continuation of the last value report, oldest first. */

@@ -12,7 +12,7 @@ export const PAGE_SIZE = 100;
 
 const toInterface = (abi: unknown): Interface => new Interface(abi as InterfaceAbi);
 export const poolInterface = toInterface(stakingPoolAbi);
-const committeeInterface = toInterface(oracleCommitteeAbi);
+export const committeeInterface = toInterface(oracleCommitteeAbi);
 const registryInterface = toInterface(stakingPoolRegistryAbi);
 // OpenZeppelin's UpgradeableBeacon, which is not one of the generated ABIs.
 const beaconInterface = new Interface(['function implementation() view returns (address)']);
@@ -26,6 +26,8 @@ export interface Committee {
   registry: Hex;
   members: Hex[];
   quorum: number;
+  /** Goes up with every `setMembers`, which voids all open votes. */
+  membersVersion: bigint;
 }
 
 export async function readCommittee(
@@ -34,12 +36,13 @@ export async function readCommittee(
   blockHash: Hex,
 ): Promise<Committee> {
   const target = { address: committee, abi: committeeInterface, blockHash };
-  const [registry, members, quorum] = await Promise.all([
+  const [registry, members, quorum, membersVersion] = await Promise.all([
     execution.call(target, 'registry', [], hexSchema),
     execution.call(target, 'members', [], z.array(hexSchema)),
     execution.call(target, 'quorum', [], z.bigint()),
+    execution.call(target, 'membersVersion', [], z.bigint()),
   ]);
-  return { registry, members, quorum: Number(quorum) };
+  return { registry, members, quorum: Number(quorum), membersVersion };
 }
 
 /** The implementation all pools of the registry run. */

@@ -53,6 +53,9 @@ interface Header {
   stateRoot: string;
 }
 
+/** The chain runs rules this version does not know. Only a new release helps. */
+export class UnsupportedForkError extends Error {}
+
 export interface FinalizedState {
   beacon: BeaconSnapshot;
   /** The execution block to read the pools at. */
@@ -173,7 +176,7 @@ export class BeaconClient {
     if (!response.ok) throw statusError(path, response);
     const fork = response.headers.get('eth-consensus-version');
     if (fork !== SUPPORTED_FORK) {
-      throw new Error(
+      throw new UnsupportedForkError(
         `unsupported fork ${String(fork)} at slot ${String(slot)}, expected ${SUPPORTED_FORK}`,
       );
     }
