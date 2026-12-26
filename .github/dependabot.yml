@@ -15,3 +15,7 @@ updates:
     groups:
       development:
         dependency-type: development
+    ignore:
+      # The types must match the Node major in .nvmrc.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
