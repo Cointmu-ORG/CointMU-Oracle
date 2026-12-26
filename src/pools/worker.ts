@@ -7,7 +7,7 @@ import type { Alert, Alerts } from '../ops/alerts.ts';
 import type { Logger, LogLevel } from '../ops/logger.ts';
 import { buildReport, hashReport, type OracleReport } from '../report/build.ts';
 import { continuationSlots, valueDueSlot, valueSlots, type ChainSlots } from '../report/slots.ts';
-import type { Hex, ReportProgress, Snapshot } from '../report/types.ts';
+import type { Hex, ReportProgress } from '../report/types.ts';
 import { describeDifference, finalizationAlerts, lossAlerts, progressAlerts } from './alerts.ts';
 import type { Voter } from '../vote/voter.ts';
 import type { SnapshotReader } from './snapshots.ts';
@@ -35,6 +35,8 @@ export interface WorkerContext {
 }
 
 interface Result {
+  /** Where the pool's reporting stood in the snapshot. */
+  progress: ReportProgress;
   report: OracleReport | null;
   hash: string | null;
 }
@@ -108,7 +110,7 @@ export class PoolWorker {
     const refSlot = this.#pick(candidates.filter((slot) => !this.#tried.has(slot)));
     if (refSlot === undefined) return;
 
-    const result = await this.#compute(refSlot, (snapshot) => isCurrent(snapshot, progress));
+    const result = await this.#compute(refSlot, (shown) => isCurrent(refSlot, shown, progress));
     if (result?.report) await this.#vote(refSlot, result.report);
     this.#tried.add(refSlot);
     if (result?.report) this.#waitUntilSlot = slots.currentSlot + LANDING_WAIT_SLOTS;
@@ -167,19 +169,21 @@ export class PoolWorker {
   /** `null` when `isUsable` refuses the pool's state at that slot. */
   async #compute(
     refSlot: bigint,
-    isUsable: (snapshot: Snapshot) => boolean = () => true,
+    isUsable: (progress: ReportProgress) => boolean = () => true,
   ): Promise<Result | null> {
     const known = this.#results.get(refSlot);
-    if (known) return known;
+    if (known) return isUsable(known.progress) ? known : null;
     try {
       const snapshot = await this.#context.reader.read(this.#pool, refSlot);
-      if (!isUsable(snapshot)) return null;
+      const { progress } = snapshot.pool;
+      if (!isUsable(progress)) return null;
       const input = await this.#context.reader.withOpening(snapshot);
       const report = buildReport(input);
-      const result = { report, hash: report && hashReport(report) };
+      const hash = report && hashReport(report);
+      const result = { progress, report, hash };
       this.#results.set(refSlot, result);
       const kind = input.opening ? 'continuation' : 'value';
-      this.#context.log('info', 'report', { pool: this.#pool, refSlot, kind, ...result });
+      this.#context.log('info', 'report', { pool: this.#pool, refSlot, kind, report, hash });
       if (report) this.#alert(finalizationAlerts(input, report));
       return result;
     } catch (error) {
@@ -234,8 +238,11 @@ export class PoolWorker {
  * Whether the snapshot shows the reporting state the candidate was chosen for. It does not when a
  * report was held after the snapshot and rejected since.
  */
-export function isCurrent({ refSlot, pool }: Snapshot, head: ReportProgress): boolean {
-  const { lastValueRefSlot, isReportHeld } = pool.progress;
+export function isCurrent(
+  refSlot: bigint,
+  { lastValueRefSlot, isReportHeld }: ReportProgress,
+  head: ReportProgress,
+): boolean {
   const isInFrame = refSlot < valueDueSlot(head);
   return lastValueRefSlot === head.lastValueRefSlot && !(isInFrame && isReportHeld);
 }

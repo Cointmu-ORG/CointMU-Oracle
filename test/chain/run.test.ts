@@ -9,6 +9,7 @@ import type { Nodes } from '../../src/chain/finalized-state.ts';
 import { readPoolHead } from '../../src/chain/pool-snapshot.ts';
 import type { Hex } from '../../src/report/types.ts';
 import type { VoteResult } from '../../src/vote/voter.ts';
+import { makeState } from '../support/beacon-server.ts';
 import { runCli, runUntil, settings } from '../support/cli.ts';
 import { sendAsOwner, startInstance, type Line } from '../support/instance.ts';
 import { CMU_WEI } from '../support/snapshots.ts';
@@ -138,6 +139,42 @@ it('warns when it is not a member, and votes again once the members changed', as
   await setMembers([`0x${'12'.repeat(20)}`], 1);
   await round();
   expect(slots).toEqual([slots[0], slots[0]]);
+});
+
+it('does not vote for a cached report from before the last change of the reporting state', async () => {
+  const [pool] = pools;
+  const { anvil, beacon, config } = chain;
+  if (!pool) throw new Error('no pool');
+  const [sender, other] = (await provider.send('eth_accounts', [])) as [string, string];
+  // Without a time, the block gets the real time that passed since the last one.
+  await provider.send('evm_setNextBlockTimestamp', [timeOf(HEAD_SLOT) + 1]);
+  await setMembers([sender, other], 2);
+  const { round, slots, reports } = withAnswers();
+  await round();
+  const landed = reports(pool)[0]?.report;
+  if (!landed) throw new Error('no report');
+  const vote = (report: object): string =>
+    committeeInterface.encodeFunctionData('submitReport', [pool, report]);
+  // Both votes in one slot, so that the next candidate is the first slot after it.
+  await anvil.sendAt(timeOf(HEAD_SLOT + 1), config.committee, vote(landed));
+  const signer = await provider.getSigner(other);
+  await provider.send('evm_setNextBlockTimestamp', [timeOf(HEAD_SLOT + 1) + 1]);
+  await (await signer.sendTransaction({ to: config.committee, data: vote(landed) })).wait();
+
+  // Another member votes for that candidate, whose snapshot is still from before the landing.
+  const candidate = HEAD_SLOT + 2;
+  const early = { ...landed, refSlot: BigInt(candidate) };
+  await anvil.sendAt(timeOf(candidate + 2), config.committee, vote(early));
+  const { finalizedEpoch, states } = beacon;
+  const next = candidate + 4;
+  beacon.states = new Map(states).set(next, makeState(next, await anvil.mineAt(timeOf(next))));
+  beacon.finalizedEpoch = candidate / 32;
+  await round();
+  expect(reports(pool).map(({ refSlot }) => refSlot)).toEqual([slots[0], BigInt(candidate)]);
+  await anvil.mineAt(timeOf(HEAD_SLOT + LANDING_WAIT_SLOTS));
+  await round();
+  Object.assign(beacon, { finalizedEpoch, states });
+  expect(slots).toHaveLength(1);
 });
 
 it('three processes with a key each land the report of every pool and print no secret', async () => {
