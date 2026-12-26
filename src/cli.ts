@@ -34,8 +34,6 @@ async function run(mode: typeof vote): Promise<void> {
     });
   }
   await mode(loadConfig(process.env), stop.signal);
-  // Requests of a round that is still running would keep the process alive.
-  process.exit();
 }
 
 function parseCommand(): () => Promise<void> {

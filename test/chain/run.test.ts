@@ -1,6 +1,7 @@
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { encryptKeystoreJson, JsonRpcProvider, toQuantity, Wallet } from 'ethers';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { connect } from '../../src/chain/connect.ts';
@@ -175,6 +176,36 @@ it('does not vote for a cached report from before the last change of the reporti
   await round();
   Object.assign(beacon, { finalizedEpoch, states });
   expect(slots).toHaveLength(1);
+});
+
+it('waits for the votes on their way before it stops', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'oracle-test-'));
+  const files = {
+    ORACLE_KEYSTORE_FILE: join(directory, 'key'),
+    ORACLE_PASSWORD_FILE: join(directory, 'password'),
+  };
+  const { address, privateKey } = Wallet.createRandom();
+  const json = await encryptKeystoreJson({ address, privateKey }, PASSWORD, {
+    scrypt: { N: 1_024 },
+  });
+  await writeFile(files.ORACLE_KEYSTORE_FILE, json, { mode: 0o400 });
+  await writeFile(files.ORACLE_PASSWORD_FILE, PASSWORD, { mode: 0o400 });
+  await provider.send('anvil_setBalance', [address, toQuantity(CMU_WEI)]);
+  await setMembers([address], 1);
+
+  await provider.send('evm_setAutomine', [false]);
+  // Stopped after its last report, when no vote can be mined yet.
+  const env = { ...settings(chain.config), ...files };
+  const stopped = runUntil([], env, { event: 'report', count: POOLS });
+  while ((await provider.getTransactionCount(address, 'pending')) === 0) await sleep(50);
+  await sleep(1_000);
+  await provider.send('evm_setAutomine', [true]);
+  await provider.send('evm_mine', []);
+  const { code, out } = await stopped;
+  await rm(directory, { recursive: true });
+  expect(code).toBe(0);
+  expect(out.split('"status":"voted"')).toHaveLength(POOLS + 1);
+  expect(out.indexOf('"kind":"stop"')).toBeGreaterThan(out.lastIndexOf('"event":"vote"'));
 });
 
 it('three processes with a key each land the report of every pool and print no secret', async () => {

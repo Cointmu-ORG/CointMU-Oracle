@@ -46,10 +46,16 @@ async function follow(config: Config, signal: AbortSignal, voter: Voter | null):
   const nodes = await connect(config);
   const daemon = new Daemon(config, nodes, { alerts, log, voter });
   alerts.send({ level: 'info', kind: 'start', message: `started, ${mode}` });
+  // A slow pool stays in its round while newer ones start, so the last round is not enough.
+  const running = new Set<Promise<unknown>>();
   while (!signal.aborted) {
-    await daemon.round();
+    const { finished } = await daemon.round();
+    running.add(finished);
+    void finished.finally(() => running.delete(finished));
     await sleep(ROUND_INTERVAL_MS, undefined, { signal }).catch(() => undefined);
   }
+  // A vote on its way needs the clients until it is mined.
+  await Promise.all(running);
   alerts.send({ level: 'info', kind: 'stop', message: `stopped, ${mode}` });
   await alerts.flush();
   nodes.execution.close();
