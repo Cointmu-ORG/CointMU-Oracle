@@ -8,10 +8,12 @@ import {
   type PoolDeposit,
   type PoolSnapshot,
   type PoolValidator,
+  type ReportProgress,
 } from '../report/types.ts';
 import type { FinalizedState } from './beacon-client.ts';
 import { PAGE_SIZE, poolInterface } from './contracts.ts';
 import type { ExecutionClient } from './execution-client.ts';
+import { toSlot, type SlotClock } from './finalized-state.ts';
 import { hexSchema } from './hex.ts';
 
 const uint = z.bigint();
@@ -38,14 +40,42 @@ const validatorPage = z.array(
 const requestSchema = z.object({ shares: uint, maxAssets: uint });
 const depositSchema = z.object({ pubkey: hexSchema, amountGwei: uint });
 
-/** Turns block times into slots, as the pool does. */
-export interface SlotClock {
-  genesisTime: number;
-  secondsPerSlot: number;
+export interface PoolHead {
+  progress: ReportProgress;
+  /** `poolSummary().unrecognisedAssets`. */
+  unrecognisedAssetsWei: bigint;
 }
 
-function toSlot(clock: SlotClock, timestamp: bigint): bigint {
-  return (timestamp - BigInt(clock.genesisTime)) / BigInt(clock.secondsPerSlot);
+/** Where the pool's reporting stands in a block that may not be final. */
+export async function readPoolHead(
+  execution: ExecutionClient,
+  clock: SlotClock,
+  address: Hex,
+  blockHash: Hex,
+): Promise<PoolHead> {
+  const target = { address, abi: poolInterface, blockHash };
+  const [summary, lastValueRefSlot] = await Promise.all([
+    execution.call(target, 'poolSummary', [], summarySchema),
+    execution.stored(address, POOL_STORAGE.lastValueRefSlot, blockHash),
+  ]);
+  return {
+    progress: toProgress(clock, summary, lastValueRefSlot),
+    unrecognisedAssetsWei: summary.unrecognisedAssets,
+  };
+}
+
+function toProgress(
+  clock: SlotClock,
+  summary: z.infer<typeof summarySchema>,
+  lastValueRefSlot: bigint,
+): ReportProgress {
+  const { lastReportTimestamp } = summary;
+  return {
+    lastRefSlot: summary.lastReportRefSlot,
+    lastValueRefSlot,
+    landedSlot: lastReportTimestamp === 0n ? null : toSlot(clock, lastReportTimestamp),
+    isReportHeld: summary.isReportHeld,
+  };
 }
 
 /** Reads one pool at the execution block of a finalized beacon state. */
@@ -72,16 +102,10 @@ export async function readPoolSnapshot(
     readValidators(execution, target),
     readNextTicket(execution, target, lastFinalizedId + 1n, nextRequestId),
   ]);
-  const { lastReportTimestamp } = summary;
   return {
     address,
     withdrawalCredentials,
-    progress: {
-      lastRefSlot: summary.lastReportRefSlot,
-      lastValueRefSlot,
-      landedSlot: lastReportTimestamp === 0n ? null : toSlot(clock, lastReportTimestamp),
-      isReportHeld: summary.isReportHeld,
-    },
+    progress: toProgress(clock, summary, lastValueRefSlot),
     balanceWei,
     bufferedAssetsWei: summary.bufferedAssets,
     reservedAssetsWei: summary.reservedAssets,
@@ -145,7 +169,7 @@ async function readDeposits(
 
   const event = poolInterface.getEvent('ValidatorDeposited');
   if (!event) throw new Error('the pool ABI has no ValidatorDeposited event');
-  const logs = await execution.logs(address, event.topicHash, fromBlock, toBlock);
+  const logs = await execution.logs(address, [event.topicHash], fromBlock, toBlock);
   return Promise.all(
     logs.map(async (log) => {
       const values = poolInterface.decodeEventLog(event, log.data, log.topics);

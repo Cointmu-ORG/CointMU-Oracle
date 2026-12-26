@@ -10,10 +10,12 @@ import {
 import type { z } from 'zod';
 import type { Hex } from '../report/types.ts';
 import { describeError } from './errors.ts';
+import { hexSchema } from './hex.ts';
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
 export interface ExecutionBlock {
+  hash: Hex;
   number: number;
   timestamp: number;
 }
@@ -36,7 +38,9 @@ export class ExecutionClient {
     const request = new FetchRequest(url);
     request.timeout = REQUEST_TIMEOUT_MS;
     const network = Network.from(chainId);
-    this.#provider = new JsonRpcProvider(request, network, { staticNetwork: network });
+    // No cache: a read right after a new block must not return the block before it.
+    const options = { staticNetwork: network, cacheTimeout: -1 };
+    this.#provider = new JsonRpcProvider(request, network, options);
   }
 
   close(): void {
@@ -47,10 +51,14 @@ export class ExecutionClient {
     return Number(await this.#guard('eth_chainId', this.#provider.send('eth_chainId', [])));
   }
 
-  async block(tag: Hex | number): Promise<ExecutionBlock> {
+  async block(tag: Hex | number | 'latest'): Promise<ExecutionBlock> {
     const block = await this.#guard('block', this.#provider.getBlock(tag));
     if (!block) throw new Error(`execution node: block ${String(tag)} is unknown`);
-    return { number: block.number, timestamp: block.timestamp };
+    return {
+      hash: hexSchema.parse(block.hash),
+      number: block.number,
+      timestamp: block.timestamp,
+    };
   }
 
   /** The balance of `account`. Fails when the node no longer has the state of that block. */
@@ -65,10 +73,18 @@ export class ExecutionClient {
     return BigInt.asUintN(position.sizeBytes * 8, word >> BigInt(position.offsetBytes * 8));
   }
 
-  /** Logs of one event in the blocks `fromBlock` to `toBlock`, both included. */
-  async logs(account: Hex, topic: string, fromBlock: number, toBlock: number): Promise<Log[]> {
-    const filter = { address: account, topics: [topic], fromBlock, toBlock };
+  /** Logs with these first topics in the blocks `fromBlock` to `toBlock`, both included. */
+  async logs(account: Hex, topics: string[], fromBlock: number, toBlock: number): Promise<Log[]> {
+    const filter = { address: account, topics, fromBlock, toBlock };
     return this.#guard('eth_getLogs', this.#provider.getLogs(filter));
+  }
+
+  /** The call data of a mined transaction. */
+  async transactionData(hash: string): Promise<string> {
+    const name = 'eth_getTransactionByHash';
+    const transaction = await this.#guard(name, this.#provider.getTransaction(hash));
+    if (!transaction) throw new Error(`execution node: transaction ${hash} is unknown`);
+    return transaction.data;
   }
 
   /** Calls a view function. Structs become objects, and `schema` checks the result. */

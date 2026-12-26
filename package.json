@@ -15,7 +15,7 @@
     "lint": "eslint .",
     "typecheck": "tsc",
     "test": "vitest run test/unit",
-    "test:chain": "vitest run test/chain"
+    "test:chain": "vitest run test/chain --no-file-parallelism"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

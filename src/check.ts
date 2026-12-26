@@ -1,9 +1,11 @@
 import { BeaconClient, type FinalizedState } from './chain/beacon-client.ts';
 import { readCommittee, readPoolImplementation, readPools } from './chain/contracts.ts';
 import { ExecutionClient } from './chain/execution-client.ts';
+import { expectEqual, loadFinalizedState, type SlotClock } from './chain/finalized-state.ts';
 import { readPoolSnapshot } from './chain/pool-snapshot.ts';
-import type { Config } from './ops/config.ts';
+import { loadWebhookUrl, type Config } from './ops/config.ts';
 import { BEACON } from './report/types.ts';
+import { loadMemberKey } from './vote/member-key.ts';
 
 /**
  * How far back both nodes must keep state: a continuation reads its opening report's slot again, up
@@ -60,6 +62,8 @@ class Checks {
     await this.#check('beacon node ready', () => this.#ready());
     const state = await this.#check('finalized state', () => this.#finalizedState());
     await this.#check('history', () => this.#history());
+    await this.#check('discord webhook', () => this.#webhook());
+    await this.#check('member key', () => this.#memberKey());
     if (state) await this.#check('contracts', () => this.#contracts(state.finalized));
     return this.#results;
   }
@@ -123,39 +127,44 @@ class Checks {
     return { detail: `both nodes have the state of slot ${String(beacon.blockSlot)}` };
   }
 
-  /** Loads the beacon state and checks that the execution node has the same block and its state. */
+  async #webhook(): Promise<{ detail: string }> {
+    const url = await loadWebhookUrl(this.#config);
+    return {
+      detail: url === null ? 'not configured, alerts go to the log only' : 'file is private',
+    };
+  }
+
+  async #memberKey(): Promise<{ detail: string }> {
+    const { keyFiles } = this.#config;
+    if (keyFiles === null) return { detail: 'not configured, this instance cannot vote' };
+    return { detail: (await loadMemberKey(keyFiles)).address };
+  }
+
+  /** Loads a state and checks that the execution node has the state of the same block. */
   async #load(refSlot: number): Promise<FinalizedState> {
-    const finalized = await this.#beacon.snapshot(refSlot);
-    const { beacon, executionBlockHash } = finalized;
-    const { timestamp } = await this.#execution.block(executionBlockHash);
-    await this.#execution.balance(this.#config.committee, executionBlockHash);
-    // The execution chain's first block is older than the beacon chain's genesis.
-    if (beacon.blockSlot > 0n) {
-      const slot = Number(beacon.blockSlot);
-      const slotTime = this.#config.genesisTime + slot * (await this.#beacon.secondsPerSlot());
-      expectEqual(`time of slot ${String(slot)}`, timestamp, slotTime);
-    }
+    const nodes = { beacon: this.#beacon, execution: this.#execution, clock: await this.#clock() };
+    const finalized = await loadFinalizedState(nodes, refSlot);
+    await this.#execution.balance(this.#config.committee, finalized.executionBlockHash);
     return finalized;
   }
 
+  async #clock(): Promise<SlotClock> {
+    const secondsPerSlot = await this.#beacon.secondsPerSlot();
+    return { genesisTime: this.#config.genesisTime, secondsPerSlot };
+  }
+
   async #contracts(finalized: FinalizedState): Promise<{ detail: string }> {
-    const { committee, genesisTime } = this.#config;
+    const { committee } = this.#config;
     const { executionBlockHash: blockHash } = finalized;
     const execution = this.#execution;
     const { registry, members, quorum } = await readCommittee(execution, committee, blockHash);
     const implementation = await readPoolImplementation(execution, registry, blockHash);
     expectEqual('pool implementation', implementation, this.#config.poolImplementation);
     const pools = await readPools(execution, { registry, committee }, blockHash);
-    const clock = { genesisTime, secondsPerSlot: await this.#beacon.secondsPerSlot() };
+    const clock = await this.#clock();
     await Promise.all(pools.map((pool) => readPoolSnapshot(execution, clock, pool, finalized)));
     return {
       detail: `quorum ${String(quorum)} of ${String(members.length)}, ${String(pools.length)} pools read`,
     };
-  }
-}
-
-function expectEqual(name: string, actual: string | number, expected: string | number): void {
-  if (actual !== expected) {
-    throw new Error(`${name} is ${String(actual)}, expected ${String(expected)}`);
   }
 }
