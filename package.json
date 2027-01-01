@@ -29,7 +29,7 @@
     "vitest": "5.1.2"
   },
   "dependencies": {
-    "@lodestar/types": "2.0.0",
+    "@lodestar/types": "2.1.1",
     "ethers": "6.18.0",
     "zod": "4.6.7"
   }
